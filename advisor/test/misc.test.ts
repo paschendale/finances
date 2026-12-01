@@ -257,6 +257,14 @@ describe('gmail grouping', () => {
     expect(groups[1]!.others.map((s) => s.id)).toEqual(['sep-csv']);
   });
 
+  it('orders periods without dates by arrival when pg hands created_at as a Date', () => {
+    const groups = groupByPeriod([
+      stmt({ id: 'dec', format: 'pdf', filename: 'dec.pdf', period_start: null, period_end: null, created_at: new Date('2026-12-08T10:00:00Z') as unknown as string }),
+      stmt({ id: 'nov', format: 'pdf', filename: 'nov.pdf', period_start: null, period_end: null, created_at: new Date('2026-11-08T10:00:00Z') as unknown as string }),
+    ]);
+    expect(groups.map((g) => g.primary.id)).toEqual(['nov', 'dec']);
+  });
+
   it('writes the single-period message as before and a chronological list for several periods', () => {
     const one = buildPlanningMessage([stmt({ id: 'jul' }), stmt({ id: 'jul-pdf', format: 'pdf', filename: 'f.pdf' })]);
     expect(one.primary.id).toBe('jul');

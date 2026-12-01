@@ -88,7 +88,7 @@ export async function prepareBatch(ctx: AppContext, input: { conversationId: str
 
   const matched: Statement[] = [];
   for (const st of statements) matched.push(await rematchStatement(ctx, st, accountId));
-  matched.sort((a, b) => (a.period_start ?? '9999').localeCompare(b.period_start ?? '9999') || a.created_at.localeCompare(b.created_at));
+  matched.sort((a, b) => (a.period_start ?? '9999').localeCompare(b.period_start ?? '9999') || new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
 
   const span = accountConversationTitle({ institution: null, kind: matched[0]!.kind }, matched).replace(/^.*? · /, '');
   const title = `Conferência ${account.full_name.split(':').pop()}${span && span !== 'Extrato conta' ? ` · ${span}` : ''}`.slice(0, 200);

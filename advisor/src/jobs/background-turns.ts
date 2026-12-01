@@ -99,7 +99,7 @@ export function groupByPeriod(statements: WaitingStatement[]): PeriodGroup[] {
       const primary = list.find((s) => s.format === 'ofx') ?? list[0]!;
       return { key, primary, others: list.filter((s) => s !== primary) };
     })
-    .sort((a, b) => (a.primary.period_start ?? '9999').localeCompare(b.primary.period_start ?? '9999') || a.primary.created_at.localeCompare(b.primary.created_at));
+    .sort((a, b) => (a.primary.period_start ?? '9999').localeCompare(b.primary.period_start ?? '9999') || new Date(a.primary.created_at).getTime() - new Date(b.primary.created_at).getTime());
 }
 
 const outcomeOf = (s: WaitingStatement): IngestOutcome => {
