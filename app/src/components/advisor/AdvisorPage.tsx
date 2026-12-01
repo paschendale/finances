@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useIsMobile } from './useIsMobile';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
   approvePlan,
   createConversation,
+  dismissConversation,
   fetchConversations,
   patchConversation,
   planAllNow,
@@ -29,17 +31,16 @@ export interface AdvisorTarget {
   planId?: string | null;
 }
 
-function useIsMobile(): boolean {
-  const [mobile, setMobile] = useState(() => (typeof window !== 'undefined' ? window.innerWidth < 1024 : false));
-  useEffect(() => {
-    const onResize = () => setMobile(window.innerWidth < 1024);
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
-  return mobile;
-}
 
-export function AdvisorPage({ conversationId, planId, onNavigate }: { conversationId: string | null; planId: string | null; onNavigate: (t: AdvisorTarget) => void }) {
+export function AdvisorPage({ conversationId, planId, onNavigate, onOpenAccount, onOpenAccounts }: {
+  conversationId: string | null;
+  planId: string | null;
+  onNavigate: (t: AdvisorTarget) => void;
+  /** Opens an account's page */
+  onOpenAccount?: (accountId: string) => void;
+  /** Opens the accounts overview */
+  onOpenAccounts?: () => void;
+}) {
   const qc = useQueryClient();
   const mobile = useIsMobile();
   const [listOpen, setListOpen] = useState(false);
@@ -50,7 +51,12 @@ export function AdvisorPage({ conversationId, planId, onNavigate }: { conversati
   const setAttachments = useCallback((files: File[]) => setStaged({ conversationId, files }), [conversationId]);
   const attach = useCallback((files: File[]) => setStaged((prev) => ({ conversationId, files: [...(prev.conversationId === conversationId ? prev.files : []), ...files] })), [conversationId]);
   const removeAttachment = useCallback((i: number) => setStaged((prev) => ({ conversationId, files: (prev.conversationId === conversationId ? prev.files : []).filter((_, j) => j !== i) })), [conversationId]);
-  const { data: rows = [], isLoading: listLoading } = useQuery({ queryKey: ['advisorConversations'], queryFn: fetchConversations, refetchInterval: 30_000 });
+  const { data: rows = [], isLoading: listLoading } = useQuery({
+    queryKey: ['advisorConversations'],
+    queryFn: fetchConversations,
+    // Faster while the agent works somewhere, so "trabalhando…" clears by itself.
+    refetchInterval: (q) => (q.state.data?.some((r) => r.working) ? 5_000 : 30_000),
+  });
   const { data: health } = useAdvisorHealth();
   const conv = useConversation(conversationId);
 
@@ -101,9 +107,25 @@ export function AdvisorPage({ conversationId, planId, onNavigate }: { conversati
     onSuccess: (r) => { void qc.invalidateQueries({ queryKey: ['advisorConversations'] }); if (r.started === 0) window.alert('Nenhum extrato está esperando.'); },
     onError: (e: Error) => window.alert(e.message),
   });
+  const dismiss = useMutation({
+    mutationFn: (id: string) => dismissConversation(id),
+    onSuccess: (_r, id) => {
+      void qc.invalidateQueries({ queryKey: ['advisorConversations'] });
+      void qc.invalidateQueries({ queryKey: ['accountsOverview'] });
+      if (id === conversationId) void conv.refetch();
+    },
+    onError: (e: Error) => window.alert(e.message),
+  });
+  const askDismiss = (id: string) => {
+    if (window.confirm('Deixar estes extratos de lado? O agente não vai conferir nem lançar nada deles, e a conversa vai para Arquivadas.')) dismiss.mutate(id);
+  };
   const archive = useMutation({ mutationFn: (status: 'active' | 'archived') => patchConversation(conversationId!, { status }), onSuccess: () => { void conv.refetch(); void qc.invalidateQueries({ queryKey: ['advisorConversations'] }); } });
 
   const gateClosed = health?.gate ? !health.gate.open : false;
+  const row = rows.find((r) => r.id === conversationId);
+  const aboutAccount = row?.about_account_id
+    ? { id: row.about_account_id, name: row.about_account_name ?? '', icon: row.about_account_icon, color: row.about_account_color }
+    : null;
 
   const list = (
     <ConversationList
@@ -115,6 +137,8 @@ export function AdvisorPage({ conversationId, planId, onNavigate }: { conversati
       onPlanNow={(id) => planOne.mutate(id)}
       onPlanAllNow={() => planAll.mutate()}
       planningAll={planAll.isPending}
+      onOpenAccount={onOpenAccount}
+      onDismiss={askDismiss}
     />
   );
 
@@ -141,6 +165,9 @@ export function AdvisorPage({ conversationId, planId, onNavigate }: { conversati
       onOpenList={mobile ? () => setListOpen(true) : undefined}
       onPlanNow={rows.find((r) => r.id === conversationId)?.waiting_turn ? () => planOne.mutate(conversationId) : undefined}
       planningNow={planOne.isPending}
+      account={aboutAccount}
+      onOpenAccount={onOpenAccount}
+      onDismiss={rows.find((r) => r.id === conversationId)?.waiting_turn ? () => askDismiss(conversationId) : undefined}
     />
   ) : conversationId && conv.isLoading ? (
     <div className="flex items-center justify-center h-full text-muted-foreground/50 text-[13px]"><Loader2 className="w-4 h-4 animate-spin mr-2" /> Carregando…</div>
@@ -159,6 +186,7 @@ export function AdvisorPage({ conversationId, planId, onNavigate }: { conversati
           files={attachments}
           onAttach={attach}
           onRemoveAttachment={removeAttachment}
+          onOpenAccounts={onOpenAccounts}
         />
       )}
     </div>

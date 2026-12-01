@@ -12,7 +12,8 @@ export type Db = pg.Pool;
 export type Queryable = pg.Pool | pg.PoolClient;
 
 export function createPool(databaseUrl: string): Db {
-  const pool = new Pool({ connectionString: databaseUrl, max: 8, idleTimeoutMillis: 30_000 });
+  // JIT costs seconds on the ledger views and saves nothing at this data size (migration 0061).
+  const pool = new Pool({ connectionString: databaseUrl, max: 8, idleTimeoutMillis: 30_000, options: '-c jit=off' });
   pool.on('error', () => {
     /* surfaced by the next query */
   });

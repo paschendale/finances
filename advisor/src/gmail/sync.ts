@@ -15,6 +15,8 @@ import { findWaitingStatements, startPlanningTurn } from '../jobs/background-tur
 import { routineGate } from '../jobs/scheduler.js';
 import { accountConversationKey, accountConversationTitle, refreshAccountConversationTitle } from './grouping.js';
 import { runSingleShot } from '../claude/runner.js';
+import { enableKnownSource, markSourceNotified, markSourceUsed, sourceLabel, touchSource, type MailSource } from './sources.js';
+import { webAppLink } from '../notify.js';
 import { setChannelStatus } from '../http/routes/health.js';
 import { scoped } from '../log.js';
 
@@ -46,6 +48,7 @@ export class GmailSync {
    */
   async tick(opts: { interactive?: { actor: string } } = {}): Promise<{ seen: number; handled: Array<{ id: string; outcome: string; conversation_id: string | null }> }> {
     const handled: Array<{ id: string; outcome: string; conversation_id: string | null }> = [];
+    await this.seedSources().catch((err) => log.warn({ err }, 'seeding mail sources failed'));
     const cursor = await getState<{ historyId: string; email?: string }>(this.ctx.db, 'gmail_cursor');
     let ids: string[] = [];
     let nextHistoryId: string;
@@ -152,6 +155,16 @@ export class GmailSync {
     const atts = attachments(m).filter((a) => STATEMENT_EXT.test(a.filename));
     if (atts.length === 0) return done('no statement attachments');
 
+    // Only sources the household switched on are read. A person asking for this one mail (turn) reads
+    // it anyway. Anything else is counted and the household is asked once; no Claude call, no
+    // conversation.
+    const { source, created } = await touchSource(this.ctx.db, { sender: from, subject, filenames: atts.map((a) => a.filename), messageId: id });
+    if (!turn && source.status === 'ignored') return done(`ignored (source ${source.id} switched off)`);
+    if (!turn && source.status !== 'enabled') {
+      if (created || !source.notified_at) await this.announceSource(source);
+      return done(`waiting: source ${source.id} not enabled`);
+    }
+
     let det = detectInstitution({ filename: atts[0]!.filename, sender: from, subject });
     let decision: 'statement' | 'invoice' | 'ignore' = det.institution ? 'statement' : 'ignore';
     if (!det.institution) {
@@ -201,11 +214,90 @@ export class GmailSync {
       if (i === 0) primaryLines = r.line_count;
     }
     if (!conversationId) return done('no file ingested');
+    const conv = await maybeOne<{ account_id: string | null }>(this.ctx.db, 'SELECT account_id FROM advisor_conversations WHERE id = $1', [conversationId]);
+    await markSourceUsed(this.ctx.db, source.id, conv?.account_id ?? null);
     const title = await refreshAccountConversationTitle(this.ctx.db, conversationId);
     if (title) this.ctx.bus.emitConversation(conversationId, { type: 'conversation', field: 'title', value: title });
     await this.label(id);
     this.ctx.bus.emitGlobal({ type: 'statement', statementId: conversationId, conversationId, status: 'received' });
     return done(`ingested ${results.join(', ')}`, conversationId);
+  }
+
+  /** One short Discord message per new sender: read it or ignore it, on the Sources page. */
+  private async announceSource(source: MailSource): Promise<void> {
+    const files = source.sample_filenames.slice(0, 2).join(', ');
+    await this.ctx.notifier.action({
+      key: `source:${source.id}`,
+      title: `Email novo: ${sourceLabel(source)}`,
+      lines: [source.sample_subject ?? '', files ? `Anexo: ${files}` : '', 'Leio esses emails ou ignoro?'].filter(Boolean),
+      link: webAppLink(this.ctx.config.WEB_APP_URL, { view: 'accounts', tab: 'sources' }),
+    });
+    await markSourceNotified(this.ctx.db, source.id);
+  }
+
+  /**
+   * Reads what already arrived from a source that was just enabled. Statements land in their account's
+   * conversation and wait for the background planning job, as mail does.
+   */
+  async readSource(source: MailSource, actor: string): Promise<{ read: number; outcomes: string[] }> {
+    const outcomes: string[] = [];
+    for (const mid of [...source.message_ids].reverse()) {
+      const r = await this.ingestMessage(mid, { actor, force: true, plan: false }).catch((err: Error) => ({ outcome: `error: ${err.message}`, conversation_id: null }));
+      outcomes.push(r.outcome);
+    }
+    return { read: source.message_ids.length, outcomes };
+  }
+
+  /**
+   * Once, when mail sources are introduced: senders whose statements were already applied are enabled
+   * without asking (the household relied on them), so only new senders are asked about.
+   */
+  async seedSources(): Promise<number> {
+    if (await getState(this.ctx.db, 'mail_sources_seeded')) return 0;
+    const rows = await this.ctx.db.query<{ gmail_message_id: string; account_id: string | null }>(
+      `SELECT DISTINCT ON (gmail_message_id) gmail_message_id, account_id FROM advisor_statements
+       WHERE gmail_message_id IS NOT NULL AND status = 'applied' ORDER BY gmail_message_id, created_at DESC`,
+    );
+    let n = 0;
+    for (const r of rows.rows) {
+      try {
+        const m = await this.client.getMessage(r.gmail_message_id);
+        await enableKnownSource(this.ctx.db, {
+          sender: senderAddress(header(m, 'From')),
+          subject: header(m, 'Subject') ?? '',
+          filenames: attachments(m).map((a) => a.filename),
+          messageId: r.gmail_message_id,
+          accountId: r.account_id,
+        });
+        n++;
+      } catch (err) {
+        log.warn({ err, id: r.gmail_message_id }, 'could not read a past statement mail while seeding sources');
+      }
+    }
+    // Senders whose mail was read but never applied (share-lending notes, unknown cards…) are listed as
+    // pending on the Sources page, without a Discord message each.
+    const past = await this.ctx.db.query<{ gmail_message_id: string }>(
+      `SELECT DISTINCT gmail_message_id FROM advisor_statements s
+       WHERE gmail_message_id IS NOT NULL AND status <> 'applied'
+         AND NOT EXISTS (SELECT 1 FROM advisor_statements a WHERE a.gmail_message_id = s.gmail_message_id AND a.status = 'applied')`,
+    );
+    for (const r of past.rows) {
+      try {
+        const m = await this.client.getMessage(r.gmail_message_id);
+        const { source } = await touchSource(this.ctx.db, {
+          sender: senderAddress(header(m, 'From')),
+          subject: header(m, 'Subject') ?? '',
+          filenames: attachments(m).filter((a) => STATEMENT_EXT.test(a.filename)).map((a) => a.filename),
+          messageId: r.gmail_message_id,
+        });
+        if (source.status === 'pending') await markSourceNotified(this.ctx.db, source.id);
+      } catch (err) {
+        log.warn({ err, id: r.gmail_message_id }, 'could not read a past mail while seeding sources');
+      }
+    }
+    await setState(this.ctx.db, 'mail_sources_seeded', { at: new Date().toISOString(), messages: n, pending_seen: past.rowCount });
+    log.info({ messages: n }, 'mail sources seeded from applied statements');
+    return n;
   }
 
   /** Reads the Amazon order mails of the last `days` days (first run); later ones arrive through tick(). */
@@ -239,7 +331,7 @@ export class GmailSync {
       [key],
     );
     if (open) return open.id;
-    const conv = await createConversation(this.ctx.db, { channel: 'system', title: accountConversationTitle(s, []), external_ref: key, created_by: actor });
+    const conv = await createConversation(this.ctx.db, { channel: 'system', title: accountConversationTitle(s, []), external_ref: key, created_by: actor, account_id: s.account_id ?? null });
     return conv.id;
   }
 

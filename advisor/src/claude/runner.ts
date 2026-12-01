@@ -67,6 +67,9 @@ export function childEnv(extra: Record<string, string> = {}, base: NodeJS.Proces
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
   };
   if (base.CLAUDE_CONFIG_DIR) env.CLAUDE_CONFIG_DIR = base.CLAUDE_CONFIG_DIR;
+  // On macOS the CLI finds its login in the Keychain under the user name; without it it reports "Not logged in".
+  if (base.USER) env.USER = base.USER;
+  if (base.LOGNAME) env.LOGNAME = base.LOGNAME;
   if (base.NODE_EXTRA_CA_CERTS) env.NODE_EXTRA_CA_CERTS = base.NODE_EXTRA_CA_CERTS;
   return { ...env, ...extra };
 }

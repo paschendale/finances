@@ -13,6 +13,8 @@ export interface Conversation {
   status: ConversationStatus;
   /** Hash of the prompt + tool set the Claude session last saw (see migration 0053) */
   prompt_hash: string | null;
+  /** The ledger account this conversation is about (account pages, per-account statements), see migration 0060 */
+  account_id: string | null;
   created_at: string;
   last_activity_at: string;
 }

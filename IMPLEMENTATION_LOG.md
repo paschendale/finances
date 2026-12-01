@@ -1,5 +1,18 @@
 # IMPLEMENTATION_LOG.md
 
+## 2026-12-01 — Account pages: the household works per account, the chat becomes the complement
+
+The chat-first advisor picked up any mail thread and left the household hunting through conversations. After an interview and three designs the maintainer picked proposal A ("meses conferidos") and asked for month cards that open the Ledger already filtered. Tested end to end on a fresh copy of production with the local Claude before shipping.
+
+- Account pages: Contas → Visão geral ("Precisa de você", accounts with month squares), one page per account (12 months, Ledger links, inline plan review, balance check, "Mandar extrato", "Perguntar sobre esta conta"), Fontes. `advisor/src/accounts/pages.ts`, routes in `http/routes/accounts.ts`, `app/src/components/accounts/*`. Spec docs/ADVISOR.md §20a.
+- Mail whitelist: `advisor_mail_sources` (migration 0060), `gmail/sources.ts`; unknown senders are announced once and never open a conversation. §13c.
+- Discord only to act: `notifier.action` (one message with a link, edited in place); removed the weekly due-accounts repeat, the daily pending-plans reminder, SMS success notices and Amazon notices. §12.
+- Agent working indicators (`ConversationLocks.busy`, `workingAccounts`), upload filed under the page's account (`IngestInput.accountId`), "Deixar pra lá" (`POST /conversations/:id/dismiss`).
+- Agente view regrouped by account; Dashboard loses the balance check-in and gains an account filter pill (migration 0062 adds `transaction_id` to `dashboard_data`).
+- Speed: migration 0061 (materialised `account_check_status` in `account_balances`, `jit = off` for the database); the advisor pool sets `jit=off`. Overview 21 s → 0.9 s on the copy.
+- Fix: the Claude child process now keeps `USER`/`LOGNAME`; on macOS the CLI looks up its Keychain login by user name and reported "Not logged in" without it.
+- Tests: `advisor/test/account-pages.test.ts`, nudge and lock tests in `misc.test.ts`, `runner.test.ts`, `app/src/lib/advisor-api.test.ts`.
+
 ## 2026-11-04 — Advisor: Amazon purchases named from order mails
 
 Amazon has no API for a person's orders and the community MCPs log in as the user, so the advisor reads the order mails already in the watched mailbox. A dry run over 30 orders of the last 100 days matched 25 to their charges (10 of them generic "Amazon / sem-categoria" since 20/10); 5 recent orders had no charge yet. Decisions (interview): fix generic charges automatically, leave named ones, split mixed orders by item, look back 3 months.

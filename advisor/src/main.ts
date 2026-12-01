@@ -13,7 +13,7 @@ import type { AppContext } from './context.js';
 import { startMcpServer } from './mcp/server.js';
 import { startHttpServer } from './http/server.js';
 import { Scheduler } from './jobs/scheduler.js';
-import { pendingPlansJob, staleAccountsJob } from './jobs/nudges.js';
+import { staleAccountsJob } from './jobs/nudges.js';
 import { claudeHealthJob } from './jobs/claude-health.js';
 import { backgroundTurnsJob } from './jobs/background-turns.js';
 import { rootLogger } from './log.js';
@@ -77,7 +77,6 @@ async function main(): Promise<void> {
     );
   }
   scheduler.every(config.CHEAP_TICK_MS, { name: 'stale-accounts', run: staleAccountsJob }, true);
-  scheduler.every(config.CHEAP_TICK_MS, { name: 'pending-plans', run: pendingPlansJob }, false);
   scheduler.every(config.CLAUDE_TICK_MS, { name: 'background-turns', run: backgroundTurnsJob }, true);
   scheduler.every(6 * 3_600_000, { name: 'claude-health', run: (c) => claudeHealthJob(c).then(() => undefined) }, true);
   setInterval(() => mcpTokens.sweep(), 10 * 60_000).unref();

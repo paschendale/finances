@@ -73,4 +73,9 @@ export class ConversationLocks {
   isBusy(conversationId: string): boolean {
     return this.chains.has(conversationId);
   }
+
+  /** Conversations with a turn running or waiting. */
+  busy(): string[] {
+    return [...this.chains.keys()];
+  }
 }

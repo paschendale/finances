@@ -59,6 +59,16 @@ describe('SessionPool', () => {
 });
 
 describe('ConversationLocks', () => {
+  it('lists the conversations with a turn running', async () => {
+    const locks = new ConversationLocks();
+    let release!: () => void;
+    const held = locks.run('c1', () => new Promise<void>((r) => (release = r)));
+    expect(locks.busy()).toEqual(['c1']);
+    await sleep(0);
+    release();
+    await held;
+    expect(locks.busy()).toEqual([]);
+  });
   it('serialises turns per conversation and frees the lock', async () => {
     const locks = new ConversationLocks();
     const order: string[] = [];
@@ -173,21 +183,16 @@ describe('originMatcher', () => {
 });
 
 describe('nudges', () => {
-  const now = Date.parse('2026-10-15T15:00:00Z');
   it('posts the first time and whenever a new account becomes due', () => {
-    expect(shouldNudge([], null, '2026-10-15', now)).toBe(false);
-    expect(shouldNudge(['a'], null, '2026-10-15', now)).toBe(true);
-    expect(shouldNudge(['a', 'b'], { day: '2026-10-14', accounts: ['a'], posted_at: '2026-10-14T15:00:00Z' }, '2026-10-15', now)).toBe(true);
+    expect(shouldNudge([], null, '2026-10-15')).toBe(false);
+    expect(shouldNudge(['a'], null, '2026-10-15')).toBe(true);
+    expect(shouldNudge(['a', 'b'], { day: '2026-10-14', accounts: ['a'], posted_at: '2026-10-14T15:00:00Z' }, '2026-10-15')).toBe(true);
   });
-  it('repeats the same list only after a week, never twice a day', () => {
-    const last = { day: '2026-10-12', accounts: ['a', 'b'], posted_at: '2026-10-12T15:00:00Z' };
-    expect(shouldNudge(['a'], last, '2026-10-15', now)).toBe(false);
-    expect(shouldNudge(['a'], { ...last, day: '2026-10-08', posted_at: '2026-10-08T15:00:00Z' }, '2026-10-15', now)).toBe(true);
-    expect(shouldNudge(['c'], { ...last, day: '2026-10-15' }, '2026-10-15', now)).toBe(false);
-  });
-  it('reads the state written before posted_at existed', () => {
-    expect(shouldNudge(['a'], { day: '2026-10-01', accounts: ['a'] }, '2026-10-15', now)).toBe(true);
-    expect(shouldNudge(['a'], { day: '2026-10-14', accounts: ['a'] }, '2026-10-15', now)).toBe(false);
+  it('never repeats the same list (no weekly reminder) and never posts twice a day', () => {
+    const last = { day: '2026-10-01', accounts: ['a', 'b'], posted_at: '2026-10-01T15:00:00Z' };
+    expect(shouldNudge(['a'], last, '2026-10-15')).toBe(false);
+    expect(shouldNudge(['a', 'b'], last, '2026-12-01')).toBe(false);
+    expect(shouldNudge(['c'], { ...last, day: '2026-10-15' }, '2026-10-15')).toBe(false);
   });
   it('says why an account is due', () => {
     expect(dueReason({ check_reason: 'moved', days_since_check: 34 })).toBe('teve movimento depois da última conferência');

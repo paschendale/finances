@@ -68,6 +68,11 @@ describe('sessionArgs / childEnv', () => {
     expect(env.TZ).toBe('America/Sao_Paulo');
     expect(env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC).toBe('1');
   });
+  it('keeps the user name so the CLI can find its login in the macOS Keychain', () => {
+    const env = childEnv({}, { HOME: '/h', PATH: '/bin', USER: 'victor', LOGNAME: 'victor' });
+    expect(env.USER).toBe('victor');
+    expect(env.LOGNAME).toBe('victor');
+  });
 });
 
 describe('runSession with a fake claude binary', () => {

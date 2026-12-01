@@ -39,6 +39,8 @@ export interface IngestInput {
   subject?: string | null;
   /** When false, store and parse but do not start a Claude turn (the caller will). */
   startTurn?: boolean;
+  /** Ledger account the person said this file belongs to (uploaded from that account's page). */
+  accountId?: string | null;
 }
 
 export interface IngestOutcome {
@@ -139,7 +141,7 @@ export async function ingestBuffer(ctx: AppContext, input: IngestInput): Promise
     if (parsed) {
       const institution = parsed.institution ?? statement.institution;
       const kind = (parsed.kind !== 'other' ? parsed.kind : statement.kind) as StatementKind;
-      const accountId = statement.account_id ?? (await resolveStatementAccount(ctx, institution, kind, parsed.account_ref));
+      const accountId = statement.account_id ?? input.accountId ?? (await resolveStatementAccount(ctx, institution, kind, parsed.account_ref));
       const lines = await matchLines(ctx.db, parsed.lines, accountId);
       statement = await updateStatement(ctx.db, statement.id, {
         institution,
@@ -163,7 +165,7 @@ export async function ingestBuffer(ctx: AppContext, input: IngestInput): Promise
       statement = await updateStatement(ctx.db, statement.id, { status: 'failed', error });
     } else {
       // image / xlsx / unknown: Claude reads the file itself
-      statement = await updateStatement(ctx.db, statement.id, { status: statement.status === 'received' ? 'parsed' : statement.status, lines: statement.lines ?? [] });
+      statement = await updateStatement(ctx.db, statement.id, { status: statement.status === 'received' ? 'parsed' : statement.status, lines: statement.lines ?? [], ...(input.accountId && !statement.account_id ? { account_id: input.accountId } : {}) });
     }
   } catch (err) {
     log.warn({ err, statementId: statement.id }, 'statement parse failed');
@@ -219,7 +221,7 @@ export async function ingestBuffer(ctx: AppContext, input: IngestInput): Promise
 export async function ingestFiles(
   ctx: AppContext,
   files: Array<{ buffer: Buffer; filename: string }>,
-  common: { source: 'upload'; conversationId: string; actor: string | null; message: string | null; kind: 'interactive' | 'background' },
+  common: { source: 'upload'; conversationId: string; actor: string | null; message: string | null; kind: 'interactive' | 'background'; accountId?: string | null },
 ): Promise<IngestOutcome[]> {
   if (files.length === 1) {
     return [await ingestBuffer(ctx, { ...common, buffer: files[0]!.buffer, filename: files[0]!.filename })];

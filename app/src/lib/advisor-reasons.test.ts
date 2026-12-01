@@ -23,8 +23,8 @@ describe('advisorReasons', () => {
       acc({ account_id: 'c', account_name: 'cat', account_type: 'expense', last_checked: null }),
     ];
     const entries: DashboardEntry[] = [
-      { date: '2026-10-02', amount_base: 13400, account_name: 'sem-categoria', account_type: 'expense', account_id: 'x' },
-      { date: '2026-10-02', amount_base: -13400, account_name: 'nu-conta', account_type: 'asset', account_id: 'a' },
+      { date: '2026-10-02', amount_base: 13400, account_name: 'sem-categoria', account_type: 'expense', account_id: 'x', transaction_id: 't1' },
+      { date: '2026-10-02', amount_base: -13400, account_name: 'nu-conta', account_type: 'asset', account_id: 'a', transaction_id: 't1' },
     ];
     const reasons = advisorReasons(accounts, entries, range);
     expect(reasons.map((r) => r.key)).toEqual(['check', 'uncategorised']);

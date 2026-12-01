@@ -1,20 +1,20 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { type Account, fetchAccounts, fetchDashboardData, fetchDailyBalances, markAccountChecked, fetchCurrentBudgetPlan, fetchBudgetItems, fetchBudgetMonthlySpending, type BudgetPlan } from '@/lib/api';
+import { useQuery } from '@tanstack/react-query';
+import { type Account, fetchAccounts, fetchDashboardData, fetchDailyBalances, fetchCurrentBudgetPlan, fetchBudgetItems, fetchBudgetMonthlySpending, type BudgetPlan } from '@/lib/api';
 import { createConversation } from '@/lib/advisor-api';
 import type { AdvisorTarget } from './advisor/AdvisorPage';
 import { BudgetHealthCard, type BudgetItemSummary } from './BudgetHealthCard';
 import { AdvisorCta } from './advisor/AdvisorCta';
-import { isCheckDue } from '@/lib/accountCheck';
 import { 
   PieChart, Pie, Cell, ResponsiveContainer, Tooltip, 
   AreaChart, Area, XAxis, YAxis, CartesianGrid 
 } from 'recharts';
-import { format, startOfMonth, endOfMonth, subMonths, startOfYear, endOfYear, subYears, parseISO, isWithinInterval, differenceInDays, startOfWeek, formatDistanceToNow, addMonths } from 'date-fns';
+import { format, startOfMonth, endOfMonth, subMonths, startOfYear, endOfYear, subYears, parseISO, isWithinInterval, differenceInDays, startOfWeek, addMonths } from 'date-fns';
 import { Calendar } from 'lucide-react';
 import { cn, formatHierarchicalName } from '@/lib/utils';
 import { type LedgerFilters } from './LedgerFilterBar';
 import { AccountIcon } from './AccountIcon';
+import { AccountFilterPill } from './AccountFilterPill';
 
 // Rich, darker muted colors for dark mode comfort
 const COLORS = [
@@ -50,31 +50,8 @@ interface DashboardProps {
 }
 
 export function Dashboard({ filters, onFilterChange, onNavigateToBudget, onOpenAdvisor }: DashboardProps) {
-  const queryClient = useQueryClient();
   const [showCustom, setShowCustom] = useState(false);
 
-  const markCheckedMutation = useMutation({
-    mutationFn: markAccountChecked,
-    onMutate: async (accountId: string) => {
-      await queryClient.cancelQueries({ queryKey: ['accounts'] });
-      const previous = queryClient.getQueryData<Account[]>(['accounts']);
-      const now = new Date().toISOString();
-      queryClient.setQueryData<Account[]>(['accounts'], (old) =>
-        (old ?? []).map((a) =>
-          a.account_id === accountId ? { ...a, last_checked: now } : a
-        )
-      );
-      return { previous };
-    },
-    onError: (_err, _accountId, context) => {
-      if (context?.previous !== undefined) {
-        queryClient.setQueryData(['accounts'], context.previous);
-      }
-    },
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ['accounts'] });
-    },
-  });
 
   // Derived date range from filters
   const dateRange = useMemo<DateRange>(() => {
@@ -147,11 +124,21 @@ export function Dashboard({ filters, onFilterChange, onNavigateToBudget, onOpenA
     enabled: !!budgetPlan,
   });
 
+  // Account filter (also set by the account pages): keep the transactions that touch a picked account or one under it.
+  const accountEntries = useMemo(() => {
+    if (filters.accountIds.length === 0) return entries;
+    const picked = accounts.filter(a => filters.accountIds.includes(a.account_id)).map(a => a.account_name);
+    const inPicked = (e: { account_id: string; account_name: string }) =>
+      filters.accountIds.includes(e.account_id) || picked.some(n => e.account_name.startsWith(`${n}:`));
+    const txs = new Set(entries.filter(inPicked).map(e => e.transaction_id));
+    return entries.filter(e => txs.has(e.transaction_id));
+  }, [entries, accounts, filters.accountIds]);
+
   // Filter and Aggregate Data
   const filteredEntries = useMemo(() => {
-    if (!categoryFilter) return entries;
-    return entries.filter(e => e.account_name.startsWith(categoryFilter));
-  }, [entries, categoryFilter]);
+    if (!categoryFilter) return accountEntries;
+    return accountEntries.filter(e => e.account_name.startsWith(categoryFilter));
+  }, [accountEntries, categoryFilter]);
 
   const stats = useMemo(() => {
     const l1Map: Record<string, number> = {};
@@ -330,12 +317,6 @@ export function Dashboard({ filters, onFilterChange, onNavigateToBudget, onOpenA
 
   const netWorth = accountGroups.checking.total + accountGroups.emergency.total + accountGroups.investments.total + accountGroups.liabilities.total;
 
-  const staleCheckInAccounts = useMemo(() => {
-    // Which accounts are due is decided in the database (account_check_status, migration 0057).
-    return accounts
-      .filter((a) => !a.hidden && !a.parent_id && isCheckDue(a))
-      .sort((x, y) => (x.check_due_on ?? '').localeCompare(y.check_due_on ?? '') || x.account_name.localeCompare(y.account_name));
-  }, [accounts]);
 
   return (
     <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-700">
@@ -359,6 +340,8 @@ export function Dashboard({ filters, onFilterChange, onNavigateToBudget, onOpenA
             ))}
             </div>
 
+            <div className="flex flex-wrap items-center gap-2">
+            <AccountFilterPill accounts={accounts} value={filters.accountIds} onChange={(ids) => onFilterChange({ ...filters, accountIds: ids })} />
             <button 
                 onClick={() => setShowCustom(!showCustom)}
                 className={cn(
@@ -371,6 +354,7 @@ export function Dashboard({ filters, onFilterChange, onNavigateToBudget, onOpenA
                 <Calendar className="w-4 h-4" />
                 <span>{format(dateRange.start, 'MMM d')} - {format(dateRange.end, 'MMM d, yyyy')}</span>
             </button>
+            </div>
         </div>
 
         {showCustom && (
@@ -561,12 +545,6 @@ export function Dashboard({ filters, onFilterChange, onNavigateToBudget, onOpenA
         </ChartCard>
       </div>
 
-      {/* Balance Check-In */}
-      <BalanceCheckInPanel
-        accounts={staleCheckInAccounts}
-        disabled={markCheckedMutation.isPending}
-        onMarkChecked={(id) => markCheckedMutation.mutate(id)}
-      />
 
       {categoryFilter && (
         <div className="fixed bottom-8 left-1/2 -translate-x-1/2 z-[100] animate-in slide-in-from-bottom-8 duration-500">
@@ -717,75 +695,6 @@ function ExpenseBreakdownChart({
           ))}
         </div>
       </div>
-    </div>
-  );
-}
-
-function BalanceCheckInPanel({
-  accounts,
-  disabled,
-  onMarkChecked,
-}: {
-  accounts: Account[];
-  disabled: boolean;
-  onMarkChecked: (accountId: string) => void;
-}) {
-  return (
-    <div className="rounded-[2rem] border border-white/5 bg-white/[0.03] p-6 shadow-sm backdrop-blur-3xl sm:p-8">
-      <h3 className="mb-4 text-xs font-bold uppercase tracking-[0.2em] text-muted-foreground">
-        Balance check-in
-      </h3>
-      {accounts.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          No account needs a check right now. Busy accounts are asked about monthly, occasional ones after they move, idle ones rarely, and property never.
-        </p>
-      ) : (
-        <ul className="grid gap-2 sm:gap-2.5 [grid-template-columns:repeat(auto-fill,minmax(min(100%,12.5rem),1fr))] md:[grid-template-columns:repeat(auto-fill,minmax(min(100%,13.5rem),1fr))]">
-          {accounts.map((acc) => (
-            <li key={acc.account_id}>
-              <label
-                className={cn(
-                  'flex cursor-pointer gap-2 rounded-2xl border border-white/[0.06] bg-white/[0.02] p-2.5 transition-colors hover:border-white/15 hover:bg-white/[0.04]',
-                  disabled && 'pointer-events-none opacity-50'
-                )}
-              >
-                <input
-                  type="checkbox"
-                  disabled={disabled}
-                  className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded border-white/20 bg-white/5 accent-white"
-                  onChange={() => onMarkChecked(acc.account_id)}
-                />
-                <AccountIcon
-                  accountName={acc.account_name}
-                  icon={acc.icon}
-                  color={acc.color}
-                  size="sm"
-                  className="mt-0.5"
-                />
-                <div className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] font-medium text-primary/80">
-                    {formatHierarchicalName(acc.account_name)}
-                  </span>
-                  <span className="mt-0.5 block text-[9px] font-bold uppercase tracking-tighter text-muted-foreground/70">
-                    {acc.account_type}
-                  </span>
-                  <span className="mt-1 block font-mono text-[11px] font-semibold tabular-nums text-white/90">
-                    {`${acc.balance < 0 ? '-' : ''}R$ ${Math.abs(acc.balance).toLocaleString(undefined, {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
-                    })}`}
-                  </span>
-                  <span className="mt-0.5 block font-mono text-[10px] leading-tight text-muted-foreground/90">
-                    {acc.check_reason === 'never_checked' || acc.last_checked == null
-                      ? 'Never checked'
-                      : `${acc.check_reason === 'moved' ? 'Moved since check' : 'Checked'} ${formatDistanceToNow(parseISO(acc.last_checked), { addSuffix: true })}`}
-                  </span>
-                </div>
-              </label>
-            </li>
-          ))}
-        </ul>
-      )}
     </div>
   );
 }

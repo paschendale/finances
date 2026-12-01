@@ -14,7 +14,9 @@ import {
 } from 'discord.js';
 import type { AppContext } from '../context.js';
 import type { Conversation, PlanWithCounts } from '../db/types.js';
-import type { Notice, NotifyTarget, PlanNotification } from '../notify.js';
+import type { ActionNotice, Notice, NotifyTarget, PlanNotification } from '../notify.js';
+import { accountLink } from '../notify.js';
+import { planAccount } from '../accounts/pages.js';
 import { createConversation, findConversationByExternalRef, getConversation, updateConversation } from '../db/repo/conversations.js';
 import { getPlan, listPlanItems, listPlans } from '../db/repo/plans.js';
 import { claimEvent, getState, setState } from '../db/repo/misc.js';
@@ -113,6 +115,13 @@ export class DiscordBot implements NotifyTarget {
     if (m.channelId === this.ctx.config.DISCORD_CHANNEL_ID) return true;
     const ch = m.channel;
     return ch.isThread() && ch.parentId === this.ctx.config.DISCORD_CHANNEL_ID;
+  }
+
+  /** Where a plan is reviewed: its account page when it comes from an account's statements. */
+  private async planLink(conversationId: string, planId: string): Promise<string | null> {
+    const acc = await planAccount(this.ctx.db, planId).catch(() => null);
+    if (acc) return accountLink(this.ctx.config.WEB_APP_URL, acc.account_id, acc.month);
+    return this.webLink(conversationId, planId);
   }
 
   private webLink(conversationId: string, planId?: string | null): string | null {
@@ -324,7 +333,7 @@ export class DiscordBot implements NotifyTarget {
     const lines = await this.planLines(plan);
     const text = [plan.version > 1 ? '**Plano revisado, pronto para você aprovar**' : '**Plano pronto para você aprovar**', ...lines, headline(plan.summary ?? '', 200), HINT_APPROVE].filter(Boolean).join('\n');
     const msg = await this.send(thread, text);
-    await this.setTracker(thread, { status: '🟡 Esperando sua aprovação', lines, hint: HINT_APPROVE, link: this.webLink(plan.conversation_id, plan.id) });
+    await this.setTracker(thread, { status: '🟡 Esperando sua aprovação', lines, hint: HINT_APPROVE, link: await this.planLink(plan.conversation_id, plan.id) });
     const ids: string[] = [];
     if (msg) {
       await msg.react('✅').catch(() => undefined);
@@ -344,6 +353,9 @@ export class DiscordBot implements NotifyTarget {
     const conv = await getConversation(this.ctx.db, n.conversationId);
     const plan = await getPlan(this.ctx.db, n.planId);
     if (!conv || !plan) return;
+    // Plans made while the person is on the web app are reviewed there; Discord only hears about
+    // what arrived on its own (statements) or was asked on Discord.
+    if (conv.channel === 'web') return;
     const thread = await this.threadFor(conv, n.title, { title: n.title, status: '🟡 Esperando sua aprovação', hint: HINT_APPROVE });
     if (!thread) return;
     await this.postSummary(plan, thread);
@@ -362,7 +374,7 @@ export class DiscordBot implements NotifyTarget {
       rec ? reconciliationLine(rec) : '',
       ...reopened.map((x) => (x.status === 'open' ? `Conferência até ${fmtDay(x.period_end)} em aberto: diferença de ${fmtBRL(Number(x.difference ?? 0))}` : `Conferência até ${fmtDay(x.period_end)} refeita: o saldo bate`)),
     ].filter(Boolean);
-    await this.setTracker(thread, { status: ok ? '✅ Gravado' : '⚠️ Gravado em parte', lines, hint: ok ? null : HINT_THREAD, link: this.webLink(n.conversationId, n.planId) });
+    await this.setTracker(thread, { status: ok ? '✅ Gravado' : '⚠️ Gravado em parte', lines, hint: ok ? null : HINT_THREAD, link: await this.planLink(n.conversationId, n.planId) });
     // The thread already got the result line from applyPlan when approval came from Discord; approvals
     // from the web only get the tracker update.
     if (!this.summaries.has(n.planId)) return;
@@ -389,11 +401,11 @@ export class DiscordBot implements NotifyTarget {
     if (prev && prev.day === day) {
       const t = await this.client.channels.fetch(prev.threadId).catch(() => null);
       if (t && t.isThread()) {
-        await this.setTracker(t as ThreadChannel, { title: n.title, status: n.status, lines: n.lines ?? [], hint: HINT_THREAD });
+        await this.setTracker(t as ThreadChannel, { title: n.title, status: n.status, lines: n.lines ?? [], hint: HINT_THREAD, link: n.link ?? null });
         return;
       }
     }
-    const starter = await this.channel.send(trackerText({ title: n.title, status: n.status, lines: n.lines, hint: n.details?.length ? HINT_THREAD : null }));
+    const starter = await this.channel.send(trackerText({ title: n.title, status: n.status, lines: n.lines, hint: n.details?.length ? HINT_THREAD : null, link: n.link ?? null }));
     const thread = await starter.startThread({ name: n.title.slice(0, 90), autoArchiveDuration: 1440 });
     const conv = await createConversation(this.ctx.db, { channel: 'discord', title: n.title, external_ref: thread.id, created_by: 'system' });
     if (n.context) await updateConversation(this.ctx.db, conv.id, { summary: n.context });
@@ -402,6 +414,23 @@ export class DiscordBot implements NotifyTarget {
     }
     this.notices.set(n.key, { day, threadId: thread.id });
     await setState(this.ctx.db, 'discord_notices', Object.fromEntries(this.notices));
+  }
+
+  /** Something to do on a page: one short message with the link, edited in place for the same key. */
+  async action(a: ActionNotice): Promise<void> {
+    if (!this.ready || !this.channel) return;
+    const content = trackerText({ title: a.title, status: '', lines: a.lines, link: a.link ?? null }).replace(/\n\n\n+/g, '\n\n');
+    const saved = (await getState<Record<string, string>>(this.ctx.db, 'discord_actions')) ?? {};
+    const prev = saved[a.key] ? await this.channel.messages.fetch(saved[a.key]!).catch(() => null) : null;
+    if (prev && prev.author.id === this.client.user?.id) {
+      if (prev.content !== content) await prev.edit({ content }).catch((err) => log.warn({ err }, 'action edit failed'));
+      return;
+    }
+    const msg = await this.send(this.channel, content);
+    if (msg) {
+      saved[a.key] = msg.id;
+      await setState(this.ctx.db, 'discord_actions', saved);
+    }
   }
 
   /** Short operational alert (health, re-auth): one message in the channel, no thread. */
