@@ -64,6 +64,28 @@ export function dayBefore(date: string): string {
   return d.toISOString().slice(0, 10);
 }
 
+export function dayAfter(date: string): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Where a statement's reconciliation starts. A statement that overlaps a period already reconciled
+ * (a whole-month file after a mid-month one) starts the day after that period, from its closing
+ * figure: the entries cleared there are not counted again, so starting at the statement's own first
+ * day would leave them out of the sum and show their total as a difference.
+ */
+export function reconciliationStart(
+  statement: { period_start: string; period_end: string; opening: number | null },
+  prior: { period_end: string; statement_closing: number } | null,
+): { start: string; opening: number | null } {
+  if (!prior || prior.period_end < statement.period_start || prior.period_end >= statement.period_end) {
+    return { start: statement.period_start, opening: statement.opening };
+  }
+  return { start: dayAfter(prior.period_end), opening: Number(prior.statement_closing) };
+}
+
 interface PeriodEntry {
   entry_id: string;
   transaction_id: string;
@@ -291,11 +313,19 @@ export async function reconcileAfterApply(
     }
   }
 
+  const prior = await maybeOne<{ period_end: string; statement_closing: number }>(
+    db,
+    `SELECT period_end::text AS period_end, statement_closing FROM reconciliations
+     WHERE account_id = $1 AND status IN ('balanced', 'adjusted') AND period_end >= $2 AND period_end < $3
+     ORDER BY period_end DESC LIMIT 1`,
+    [accountId, statement.period_start, statement.period_end],
+  );
+  const begin = reconciliationStart({ period_start: statement.period_start, period_end: statement.period_end, opening: ctx.previousClosing ?? statement.opening_balance }, prior);
   const opened = await pg.rpc<Reconciliation>('open_reconciliation', {
     p_account_id: accountId,
-    p_period_start: statement.period_start,
+    p_period_start: begin.start,
     p_period_end: statement.period_end,
-    p_statement_opening: ctx.previousClosing ?? statement.opening_balance,
+    p_statement_opening: begin.opening,
     p_statement_closing: statement.closing_balance,
     p_currency: statement.currency,
     p_statement_ref: statement.id,
