@@ -132,12 +132,7 @@ export async function ingestSms(ctx: AppContext, input: SmsInput): Promise<SmsOu
 
     const existing = await findExisting(ctx, accountId, amount, date, parsed?.time ?? null);
     if (existing) {
-      await ctx.notifier.notice({
-        key: `sms:${eventId}`,
-        title: `${fallbackDescription(merchant)} · ${fmtBRL(amount)}`,
-        status: '✅ Já estava registrado',
-        lines: [`${existing.description} em ${fmtDay(existing.date)}`],
-      });
+      // Discord only hears when the household has to act; the purchase shows on the account page.
       return done({ status: 'already_recorded', transaction_id: existing.id });
     }
 
@@ -169,15 +164,6 @@ export async function ingestSms(ctx: AppContext, input: SmsInput): Promise<SmsOu
     if (parsed?.card_last4) await rememberCard(ctx, parsed, accountId);
 
     const card = await maybeOne<{ full_name: string }>(ctx.db, 'SELECT full_name FROM account_names_hierarchical WHERE id = $1', [accountId]);
-    await ctx.notifier.notice({
-      key: `sms:${eventId}`,
-      title: `${description} · ${fmtBRL(amount)}`,
-      status: `💳 Registrado em ${category.full_name.replace(/:/g, ' › ')}${cls && !cls.confident ? ' (confira)' : ''}`,
-      lines: [`${card?.full_name ?? 'Cartão'} · ${fmtDay(date)}${parsed?.time ? ` às ${parsed.time.replace(':', 'h')}` : ''}`, 'Errado? Responda aqui com o certo.'],
-      context:
-        `This thread is about a card purchase recorded automatically from a bank SMS: transaction ${res.id} on ${date}, "${description}", ${amount.toFixed(2)} BRL on account ${accountId}, category ${category.full_name} (${categoryId}). ` +
-        `SMS text: "${text}". If the person says the name, category, value or date is wrong, draft a plan with one update item for transaction ${res.id}; if they say it is not theirs or a duplicate, draft a delete item. Write to them in plain Portuguese.`,
-    });
     if (/amazon|amzn/i.test(merchant)) {
       // An Amazon order mail may already explain this charge: name and split it right away.
       const { matchAmazonOrders } = await import('./amazon-orders.js');

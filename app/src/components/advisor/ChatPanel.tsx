@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
-import { Paperclip, ArrowUp, Square, ChevronRight, Loader2, FileText, MoreHorizontal, Archive, Pencil, Zap, Clock } from 'lucide-react';
+import { Paperclip, ArrowUp, ArrowUpRight, Square, ChevronRight, Loader2, FileText, MoreHorizontal, Archive, Pencil, Zap, Clock } from 'lucide-react';
+import { AccountIcon } from '../AccountIcon';
 import { cn } from '@/lib/utils';
 import { type Conversation, type Plan, type StatementSummary } from '@/lib/advisor-api';
 import { Markdown } from './Markdown';
@@ -50,6 +51,9 @@ export function ChatPanel({
   onArchive,
   planBusy,
   onOpenList,
+  account,
+  onOpenAccount,
+  onDismiss,
   onPlanNow,
   planningNow,
 }: {
@@ -72,6 +76,11 @@ export function ChatPanel({
   onArchive: () => void;
   planBusy: boolean;
   onOpenList?: () => void;
+  /** The account this conversation is about, when there is one */
+  account?: { id: string; name: string; icon: string | null; color: string | null } | null;
+  onOpenAccount?: (accountId: string) => void;
+  /** Set the waiting statements aside and archive the conversation */
+  onDismiss?: () => void;
   /** Present when a Gmail statement is waiting for the usage gate: runs its planning turn now */
   onPlanNow?: () => void;
   planningNow?: boolean;
@@ -133,7 +142,17 @@ export function ChatPanel({
         {onOpenList && (
           <button onClick={onOpenList} className="lg:hidden w-8 h-8 rounded-lg border border-white/[0.1] bg-white/[0.03] flex items-center justify-center" aria-label="Abrir conversas">☰</button>
         )}
-        <h1 className="text-[14px] font-semibold truncate">{conversation.title}</h1>
+        <div className="flex flex-col min-w-0">
+          <h1 className="text-[15px] font-semibold truncate">{conversation.title}</h1>
+          {account && (
+            onOpenAccount ? (
+              <button type="button" onClick={() => onOpenAccount(account.id)} className="flex items-center gap-1.5 text-[12px] text-sky-300/80 hover:text-sky-200 w-fit max-w-full" title="Abrir a página da conta">
+                <AccountIcon accountName={account.name} icon={account.icon} color={account.color} size="sm" />
+                <span className="truncate">{account.name}</span><ArrowUpRight className="w-3 h-3 shrink-0" />
+              </button>
+            ) : <span className="text-[12px] text-muted-foreground truncate">{account.name}</span>
+          )}
+        </div>
         <ChannelBadge row={conversation} />
         {statements.slice(0, 2).map((s) => (
           <span key={s.id} className="hidden sm:flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-white/[0.08] bg-white/[0.03] text-[10px] font-mono text-muted-foreground/70 truncate max-w-[180px]" title={`${s.institution ?? ''} ${s.kind} · ${s.period_start ?? '?'}..${s.period_end ?? '?'} · ${s.status}`}>
@@ -198,6 +217,11 @@ export function ChatPanel({
             <button onClick={onPlanNow} disabled={planningNow} className="w-full h-9 rounded-xl bg-amber-400 text-[#1a1200] text-[13px] font-semibold hover:bg-amber-300 disabled:opacity-60 flex items-center justify-center gap-1.5 transition-all active:scale-[0.99]">
               {planningNow ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Zap className="w-3.5 h-3.5" />} Planejar agora
             </button>
+            {onDismiss && (
+              <button onClick={onDismiss} className="w-full h-9 rounded-xl border border-white/[0.12] text-[13px] font-medium text-muted-foreground hover:text-foreground hover:bg-white/[0.05] transition-all active:scale-[0.99]">
+                Deixar pra lá
+              </button>
+            )}
           </div>
         )}
         {messages.length === 0 && !(onPlanNow && statements.length > 0) && <p className="text-[13px] text-muted-foreground/50 text-center py-10">Diga oi, ou solte um arquivo aqui.</p>}

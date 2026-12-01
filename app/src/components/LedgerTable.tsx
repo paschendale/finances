@@ -766,7 +766,7 @@ function TransactionRow({
   );
 }
 
-export function LedgerTable({ filters, onBackToBudget }: { filters: LedgerFilters; onBackToBudget?: () => void }) {
+export function LedgerTable({ filters, onBackToBudget, backLabel }: { filters: LedgerFilters; onBackToBudget?: () => void; backLabel?: string }) {
   const loadMoreRef = useRef<HTMLDivElement>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [showExport, setShowExport] = useState(false);
@@ -987,7 +987,7 @@ export function LedgerTable({ filters, onBackToBudget }: { filters: LedgerFilter
             onClick={onBackToBudget}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold uppercase tracking-wider text-white/40 hover:text-white/70 hover:bg-white/[0.05] border border-white/[0.06] transition-all"
           >
-            ← Back to Budget
+            {backLabel ?? '← Back to Budget'}
           </button>
         ) : (
           <div />

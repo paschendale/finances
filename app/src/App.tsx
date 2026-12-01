@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import { QuickEntryInput } from '@/components/QuickEntryInput';
 import { LedgerTable } from '@/components/LedgerTable';
 import { Dashboard } from '@/components/Dashboard';
-import { AccountsPage } from '@/components/AccountsPage';
+import { AccountsHome, type AccountsTarget, type AccountsTab } from '@/components/accounts/AccountsHome';
 import { BudgetPage } from '@/components/BudgetPage';
 import { LedgerFilterBar, type LedgerFilters } from '@/components/LedgerFilterBar';
 import { LoginPage } from '@/components/LoginPage';
@@ -48,7 +48,27 @@ function AppContent() {
   });
 
 
-  const [fromBudget, setFromBudget] = useState(false);
+  const [accountsTarget, setAccountsTarget] = useState<AccountsTarget>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return {
+      tab: (params.get('tab') as AccountsTab) || 'overview',
+      accountId: params.get('account'),
+      month: params.get('month'),
+      planId: params.get('review'),
+    };
+  });
+
+  const [filters, setFilters] = useState<LedgerFilters>(() => {
+    const params = new URLSearchParams(window.location.search);
+    const startDate = params.get('start') || format(startOfYear(new Date()), 'yyyy-MM-dd');
+    const endDate = params.get('end') || format(endOfMonth(new Date()), 'yyyy-MM-dd');
+    const accountIds = params.get('accounts')?.split(',').filter(Boolean) || [];
+    const description = params.get('desc') || '';
+    return { startDate, endDate, accountIds, description };
+  });
+
+  /** Where the Ledger's back button returns to, when it was opened from another page. */
+  const [ledgerReturn, setLedgerReturn] = useState<null | { label: string; go: () => void }>(null);
 
   const { data: accounts = [] } = useQuery({
     queryKey: ['accounts'],
@@ -66,36 +86,48 @@ function AppContent() {
       accountIds = [accountId];
     }
     setFilters(f => ({ ...f, accountIds, startDate, endDate }));
-    setFromBudget(true);
+    setLedgerReturn({ label: '← Back to Budget', go: () => { setView('budget'); setLedgerReturn(null); } });
     setView('ledger');
   }, [accounts]);
 
-  const [filters, setFilters] = useState<LedgerFilters>(() => {
-    const params = new URLSearchParams(window.location.search);
-    const startDate = params.get('start') || format(startOfYear(new Date()), 'yyyy-MM-dd');
-    const endDate = params.get('end') || format(endOfMonth(new Date()), 'yyyy-MM-dd');
-    const accountIds = params.get('accounts')?.split(',').filter(Boolean) || [];
-    const description = params.get('desc') || '';
-    return { startDate, endDate, accountIds, description };
-  });
+
+
+  /** From an account page: the Ledger filtered on that account and period, with a way back to the page. */
+  const openLedgerForAccount = useCallback((accountId: string, startDate: string, endDate: string) => {
+    const back = accountsTarget;
+    setFilters(f => ({ ...f, accountIds: [accountId], startDate, endDate, description: '' }));
+    setLedgerReturn({ label: '← Voltar para a conta', go: () => { setAccountsTarget(back); setView('accounts'); setLedgerReturn(null); } });
+    setView('ledger');
+  }, [accountsTarget]);
 
   const openAdvisor = useCallback((target: AdvisorTarget = {}) => {
     setAdvisorTarget({ conversationId: target.conversationId ?? null, planId: target.planId ?? null });
-    setFromBudget(false);
+    setLedgerReturn(null);
     setView('advisor');
   }, []);
 
   const goTo = useCallback((v: View) => {
     if (v === 'advisor') openAdvisor(advisorTarget);
-    else { setView(v); setFromBudget(false); }
+    else {
+      // The Accounts tab always opens on the overview; deep links keep their account.
+      if (v === 'accounts') setAccountsTarget({ tab: 'overview', accountId: null, month: null, planId: null });
+      setView(v);
+      setLedgerReturn(null);
+    }
   }, [openAdvisor, advisorTarget]);
 
-  const updateURL = useCallback((view: string, filters: LedgerFilters, advisor: AdvisorTarget) => {
+  const updateURL = useCallback((view: string, filters: LedgerFilters, advisor: AdvisorTarget, acc: AccountsTarget) => {
     const params = new URLSearchParams();
     params.set('view', view);
     if (view === 'advisor') {
       if (advisor.conversationId) params.set('conversation', advisor.conversationId);
       if (advisor.planId) params.set('plan', advisor.planId);
+    }
+    if (view === 'accounts') {
+      if (acc.accountId) params.set('account', acc.accountId);
+      else if (acc.tab !== 'overview') params.set('tab', acc.tab);
+      if (acc.month) params.set('month', acc.month);
+      if (acc.planId) params.set('review', acc.planId);
     }
     if (filters.startDate) params.set('start', filters.startDate);
     if (filters.endDate) params.set('end', filters.endDate);
@@ -108,9 +140,9 @@ function AppContent() {
 
   useEffect(() => {
     if (isAuthenticated) {
-      updateURL(view, filters, advisorTarget);
+      updateURL(view, filters, advisorTarget, accountsTarget);
     }
-  }, [view, filters, advisorTarget, updateURL, isAuthenticated]);
+  }, [view, filters, advisorTarget, accountsTarget, updateURL, isAuthenticated]);
 
   if (!isAuthenticated) {
     return <LoginPage onLogin={() => setIsAuthenticated(true)} />;
@@ -161,6 +193,8 @@ function AppContent() {
             conversationId={advisorTarget.conversationId ?? null}
             planId={advisorTarget.planId ?? null}
             onNavigate={(t) => setAdvisorTarget({ conversationId: t.conversationId ?? null, planId: t.planId ?? null })}
+            onOpenAccount={(accountId) => { setAccountsTarget({ tab: 'overview', accountId, month: null, planId: null }); setView('accounts'); }}
+            onOpenAccounts={() => goTo('accounts')}
           />
         ) : view === "ledger" ? (
           <div className="w-full space-y-6 pb-20">
@@ -169,12 +203,13 @@ function AppContent() {
               <LedgerFilterBar filters={filters} onChange={setFilters} />
               <LedgerTable
                 filters={filters}
-                onBackToBudget={fromBudget ? () => { setView('budget'); setFromBudget(false); } : undefined}
+                onBackToBudget={ledgerReturn ? ledgerReturn.go : undefined}
+                backLabel={ledgerReturn?.label}
               />
             </div>
           </div>
         ) : view === "accounts" ? (
-          <AccountsPage onOpenAdvisor={openAdvisor} />
+          <AccountsHome target={accountsTarget} onChange={setAccountsTarget} onOpenLedger={openLedgerForAccount} onOpenAdvisor={openAdvisor} />
         ) : view === "budget" ? (
           <BudgetPage onNavigateToLedger={navigateToLedger} onOpenAdvisor={openAdvisor} />
         ) : (

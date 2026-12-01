@@ -1,11 +1,11 @@
 import { useRef, useState, type KeyboardEvent } from 'react';
-import { Sparkles, FileUp, Scale, PiggyBank, AlertTriangle, FileSearch, Paperclip, ArrowUp, X } from 'lucide-react';
+import { Sparkles, PiggyBank, AlertTriangle, FileSearch, Paperclip, ArrowUp, X, TrendingUp, Target, ArrowUpRight } from 'lucide-react';
 import type { AdvisorHealth } from '@/lib/advisor-api';
 
 const STARTER_PROMPTS = [
-  { label: 'Importar extrato', icon: FileUp, message: 'Quero importar um extrato. Vou anexar o arquivo a seguir.' },
-  { label: 'Conferir saldo', icon: Scale, message: 'Quero conferir os saldos das contas. Quais estão sem conferência há mais tempo?' },
   { label: 'Planejar orçamento', icon: PiggyBank, message: 'Quero planejar o orçamento do próximo período com base no que gastei até agora.' },
+  { label: 'Para onde foi o dinheiro?', icon: TrendingUp, message: 'Onde eu gastei mais neste mês, comparado com os meses anteriores?' },
+  { label: 'Montar um plano', icon: Target, message: 'Quero montar um plano para juntar dinheiro para um objetivo. Me ajuda a pensar?' },
 ];
 
 const CHECK_FILE_MESSAGE = 'Confira este arquivo com o que está registrado e me diga o que falta ou está na categoria errada.';
@@ -37,7 +37,9 @@ export function EmptyState({
   files,
   onAttach,
   onRemoveAttachment,
+  onOpenAccounts,
 }: {
+  onOpenAccounts?: () => void;
   onStart: (message: string) => void;
   onUpload: (files: File[], message?: string) => void;
   busy?: boolean;
@@ -72,10 +74,15 @@ export function EmptyState({
           <Sparkles className="w-5 h-5 text-foreground/80" />
         </div>
         <div className="max-w-md">
-          <h2 className="text-[17px] font-semibold tracking-tight">Converse sobre o seu dinheiro</h2>
+          <h2 className="text-[17px] font-semibold tracking-tight">Planos e perguntas</h2>
           <p className="text-[13px] text-muted-foreground mt-2 leading-relaxed">
-            Mande um extrato, um comprovante, uma lista de compras ou só uma pergunta. O assistente lê, propõe o que registrar e só grava depois que você aprovar.
+            Pergunte sobre o seu dinheiro, monte planos ou mande um comprovante ou uma lista de compras. O agente propõe o que registrar e só grava depois que você aprovar.
           </p>
+          {onOpenAccounts && (
+            <button type="button" onClick={onOpenAccounts} className="mt-3 inline-flex items-center gap-1 text-[12px] text-sky-300/80 hover:text-sky-200">
+              Extratos e conferência de saldo ficam na página de cada conta <ArrowUpRight className="w-3 h-3" />
+            </button>
+          )}
         </div>
         <div className="flex flex-wrap justify-center gap-2">
           {STARTER_PROMPTS.map((p) => (

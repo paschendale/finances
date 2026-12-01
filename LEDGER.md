@@ -78,3 +78,15 @@ Only one Itaú SMS was available (an approved purchase). Installments ("em 3x"),
 ## Advisor: Amazon refunds, cancellations and other accounts
 
 Only order and payment-confirmation mails are read. Refunds ("Reembolso", `retorno@` return mails) and cancelled orders are not: a cancelled order is reported as "sem cobrança" after 30 days, and a refund still has to be booked from the statement. Orders placed from another Amazon account (Ju's) or Kindle purchases never reach this mailbox, so their charges stay as they are. An order paid half by gift-card balance is charged less than any item group and stays unmatched.
+
+## Advisor: background turns stay closed on a Mac
+
+The usage gate reads `~/.claude/.credentials.json`; on macOS the CLI keeps its login in the Keychain, so a local advisor never runs background planning (interactive turns work since the child keeps `USER`). Fine for testing; teach the gate to read the Keychain only if the advisor is ever run on a Mac for real.
+
+## Restoring a production dump needs the `unaccent` search path
+
+`pg_restore` of the finances dump fails on `transactions` ("function unaccent(text) does not exist") because `normalize_text`/`normalize_merchant` run with the restore's empty search path. Workaround used on 2026-12-01: restore pre-data, `ALTER FUNCTION … SET search_path = public` on the copy, restore data with `--disable-triggers`, then post-data. A migration setting `search_path` on those functions would fix it for good.
+
+## Itaú account statement PDF is not parsed
+
+Itaú exports no OFX for the checking account; its PDF falls through to Claude reading the file itself (works, slower and costlier). Write a parser only if the cost becomes noticeable.

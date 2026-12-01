@@ -25,6 +25,13 @@ export interface ConversationListRow extends Conversation {
   last_message: string | null;
   last_message_role: 'user' | 'assistant' | null;
   statement_count: number;
+  /** The account the conversation is about: its own, else the one account its statements belong to */
+  about_account_id: string | null;
+  about_account_name: string | null;
+  about_account_icon: string | null;
+  about_account_color: string | null;
+  /** The agent is answering in it right now */
+  working: boolean;
 }
 
 export type MessageStatus = 'pending' | 'streaming' | 'done' | 'failed';
@@ -225,6 +232,119 @@ export type GlobalEvent =
 
 // ─── HTTP ────────────────────────────────────────────────────────────────────
 
+// ---- account pages (docs/ADVISOR.md §20a) ------------------------------------------------------
+
+export type MonthStatus = 'ok' | 'review' | 'diff' | 'arrived' | 'none';
+
+export interface AccountMonth {
+  month: string;
+  status: MonthStatus;
+  entry_count: number;
+  plans: Array<{ id: string; conversation_id: string; title: string; status: string; needs: number; items: number; updated_at: string }>;
+  statements: Array<{ id: string; filename: string | null; source: string; format: string | null; status: string; period_start: string | null; period_end: string | null; closing_balance: number | null; line_count: number; conversation_id: string | null; created_at: string }>;
+  reconciliation: { id: string; status: string; period_start: string; period_end: string; statement_closing: number | null; ledger_closing: number | null; difference: number | null } | null;
+}
+
+export interface MoneyAccount {
+  account_id: string;
+  account_name: string;
+  leaf_name: string;
+  account_type: 'asset' | 'liability';
+  subtype: string | null;
+  balance: number;
+  icon: string | null;
+  color: string | null;
+  last_checked: string | null;
+  reconciled_through: string | null;
+  check_tier: string | null;
+  check_due: boolean;
+  check_due_on: string | null;
+  check_reason: string | null;
+  last_entry_date: string | null;
+}
+
+export type AttentionItem =
+  | { kind: 'plan'; account_id: string | null; account_name: string | null; month: string | null; plan_id: string; conversation_id: string; title: string; needs: number; items: number }
+  | { kind: 'statement'; account_id: string; account_name: string; month: string; conversation_id: string | null; count: number }
+  | { kind: 'diff'; account_id: string; account_name: string; month: string; reconciliation_id: string; difference: number }
+  | { kind: 'check'; account_id: string; account_name: string; balance: number; last_checked: string | null; reason: string | null }
+  | { kind: 'source'; source_id: string; label: string; sender: string; sample_subject: string | null; message_count: number; filenames: string[] };
+
+/** A conversation the agent is working on right now, tied to an account. */
+export interface WorkingConversation {
+  conversation_id: string;
+  title: string;
+}
+
+export interface AccountsOverview {
+  months: string[];
+  attention: AttentionItem[];
+  accounts: Array<MoneyAccount & { months: AccountMonth[]; working: WorkingConversation[] }>;
+}
+
+export interface AccountPageData {
+  account: MoneyAccount;
+  months: AccountMonth[];
+  attention: AttentionItem[];
+  conversations: Array<{ id: string; title: string; channel: string; status: string; last_activity_at: string }>;
+  sources: Array<{ kind: 'mail' | 'upload' | 'sms'; label: string; status: string; last_at: string | null; source_id?: string }>;
+  working: WorkingConversation[];
+}
+
+export interface MailSource {
+  id: string;
+  sender: string;
+  subject_key: string;
+  status: 'pending' | 'enabled' | 'ignored';
+  account_id: string | null;
+  account_name: string | null;
+  label: string | null;
+  sample_subject: string | null;
+  sample_filenames: string[];
+  message_count: number;
+  first_seen_at: string;
+  last_seen_at: string;
+  last_used_at: string | null;
+}
+
+const MONTH_NAMES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const MONTH_FULL = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+
+/** "2026-12" → "dez" (short) or "dezembro de 2026" (long). */
+export function monthName(ym: string, long = false): string {
+  const [y, m] = ym.split('-').map(Number) as [number, number];
+  return long ? `${MONTH_FULL[m - 1]} de ${y}` : MONTH_NAMES[m - 1] ?? ym;
+}
+
+/** First and last day of a YYYY-MM month, for the Ledger filter. */
+export function monthRange(ym: string): { start: string; end: string } {
+  const [y, m] = ym.split('-').map(Number) as [number, number];
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return { start: `${ym}-01`, end: `${ym}-${String(last).padStart(2, '0')}` };
+}
+
+/** Readable domain of a mail source: "nubank.com.br · extrato da fatura do cartão nubank". */
+export function mailSourceLabel(s: Pick<MailSource, 'sender' | 'subject_key' | 'label'>): string {
+  if (s.label) return s.label;
+  const domain = s.sender.split('@')[1] ?? s.sender;
+  return s.subject_key ? `${domain} · ${s.subject_key}` : domain;
+}
+
+/** Whether a typed bank figure matches the ledger (liabilities: the bank shows what is owed, unsigned). */
+export function balanceMatches(typed: number, ledger: number): boolean {
+  return Math.abs(Math.abs(typed) - Math.abs(ledger)) < 0.005;
+}
+
+/** "1.234,56" / "1234.56" / "R$ 1.234" → number, or null. */
+export function parseMoney(raw: string): number | null {
+  let s = raw.replace(/[^\d,.-]/g, '');
+  if (!s) return null;
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  else if ((s.match(/\./g) ?? []).length > 1 || /^-?\d{1,3}\.\d{3}$/.test(s)) s = s.replace(/\./g, '');
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+}
+
 export class AdvisorApiError extends Error {
   readonly status: number;
   readonly body: unknown;
@@ -260,7 +380,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 export const fetchAdvisorHealth = () => fetch(`${ADVISOR_URL}/health`).then(async (r) => (await r.json()) as AdvisorHealth);
 export const fetchConversations = () => request<ConversationListRow[]>('/conversations');
 export const fetchConversation = (id: string) => request<{ conversation: Conversation; messages: Message[]; plans: Plan[]; statements: StatementSummary[]; busy: boolean }>(`/conversations/${id}`);
-export const createConversation = (input: { title?: string; message?: string; context?: string }) =>
+export const createConversation = (input: { title?: string; message?: string; context?: string; account_id?: string; month?: string }) =>
   request<Conversation>('/conversations', { method: 'POST', body: JSON.stringify(input) });
 export const patchConversation = (id: string, patch: { title?: string; status?: 'active' | 'archived' }) =>
   request<Conversation>(`/conversations/${id}`, { method: 'PATCH', body: JSON.stringify(patch) });
@@ -268,6 +388,8 @@ export const sendMessage = (id: string, content: string) =>
   request<{ accepted: boolean; queued: boolean }>(`/conversations/${id}/messages`, { method: 'POST', body: JSON.stringify({ content }) });
 export const planNow = (id: string) => request<{ started: number }>(`/conversations/${id}/plan-now`, { method: 'POST' });
 export const planAllNow = () => request<{ started: number; conversation_ids: string[] }>('/conversations/plan-now', { method: 'POST' });
+/** "Deixar pra lá": set aside the statements still waiting in a conversation and archive it. */
+export const dismissConversation = (id: string) => request<{ ignored_statements: number }>(`/conversations/${id}/dismiss`, { method: 'POST' });
 export const stopConversation = (id: string) => request<{ stopped: boolean }>(`/conversations/${id}/stop`, { method: 'POST' });
 export const fetchPlans = (status?: string) => request<Plan[]>(`/plans${status ? `?status=${encodeURIComponent(status)}` : ''}`);
 export const fetchPlan = (id: string) => request<PlanDetail>(`/plans/${id}`);
@@ -277,12 +399,18 @@ export const approvePlan = (id: string, version: number) =>
   request<ApplyResult>(`/plans/${id}/approve`, { method: 'POST', body: JSON.stringify({ version }) });
 export const rejectPlan = (id: string) => request<Plan>(`/plans/${id}/reject`, { method: 'POST' });
 export const replan = (id: string, message: string) => request<{ accepted: boolean }>(`/plans/${id}/replan`, { method: 'POST', body: JSON.stringify({ message }) });
+export const fetchAccountsOverview = () => request<AccountsOverview>('/accounts/overview');
+export const fetchAccountPage = (id: string) => request<AccountPageData>(`/accounts/${id}/page`);
+export const fetchMailSources = () => request<MailSource[]>('/sources');
+export const decideMailSource = (id: string, input: { status: 'enabled' | 'ignored'; account_id?: string | null }) =>
+  request<{ source: MailSource; read: { read: number; outcomes: string[] } | null }>(`/sources/${id}`, { method: 'POST', body: JSON.stringify(input) });
 export const fetchReconciliationStatus = () => request<ReconciliationStatus[]>('/accounts/reconciliation-status');
 
-export async function uploadFiles(files: File[], opts: { conversationId?: string; message?: string } = {}): Promise<{ conversation_id: string; statements: unknown[] }> {
+export async function uploadFiles(files: File[], opts: { conversationId?: string; message?: string; accountId?: string } = {}): Promise<{ conversation_id: string; statements: unknown[] }> {
   const fd = new FormData();
   for (const f of files) fd.append('file', f, f.name);
   if (opts.message) fd.append('message', opts.message);
+  if (opts.accountId) fd.append('account_id', opts.accountId);
   const path = opts.conversationId ? `/conversations/${opts.conversationId}/uploads` : '/uploads';
   return request(path, { method: 'POST', body: fd });
 }

@@ -265,6 +265,9 @@ Flat stream of entries with hierarchical account names for frontend aggregation.
 
 Supports filtering by date: `?date=gte.2026-01-01&date=lte.2026-12-31`
 
+Columns: `date`, `amount_base`, `account_name`, `account_type`, `account_id`, `transaction_id` (added in
+migration 0062 so the Dashboard can keep only the transactions that touch the accounts picked in its filter).
+
 ---
 
 ### `daily_balances`

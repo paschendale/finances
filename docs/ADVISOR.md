@@ -719,11 +719,18 @@ ids, household of two) and add:
   started in the channel. Messages in a thread are session turns of that conversation. Attachments are
   downloaded (15 MB cap) into the conversation as uploads. Replies are chunked at 2000 chars; long
   tables go as files.
+- **Discord only when the person must act (2026-12-01).** The channel carries one short message per thing
+  to do, each with a link to the page where it is done, and no thread: a statement plan to approve (link
+  to the account page with the review open), an account that just became due for a balance check, a new
+  mail sender (link to Contas → Fontes). `notifier.action({ key, title, lines, link })` posts it and edits
+  the same message when the same key comes back (ids in `advisor_state.discord_actions`). Removed: the
+  weekly repeat of due accounts, the daily pending-plans reminder, the per-purchase SMS notice (failures
+  still notify), the Amazon unpaid-order notice. Links use `WEB_APP_URL` with
+  `?view=accounts&account=<id>&month=YYYY-MM[&review=<planId>]` or `&tab=sources`.
 - Nudges: `jobs/nudges.ts` lists the top-level, non-hidden accounts with `check_due` (view
-  `account_check_status`, migration 0057 — see "Balance-check cadence" in API_CONTRACT.md) with balance and
-  why each is due. It posts when an account newly becomes due (not in the previous nudge), otherwise at
-  most once a week while accounts stay due, never twice a day. (Superseded the flat 30-day `STALE_DAYS`
-  rule on 2026-10-15.) `jobs/pending-plans.ts` reminds once a day about plans pending more than 24 h.
+  `account_check_status`, migration 0057 — see "Balance-check cadence" in API_CONTRACT.md). It posts only
+  when an account newly becomes due (`shouldNudge`), as one action message ("<conta>: quanto o app
+  mostra?" for one account, "Conferir saldo" for several).
 - `catchUp()` on boot replays obeyed-user messages and reactions missed while down (query channel and
   thread history since `advisor_state.discord_last_seen`).
 
@@ -832,6 +839,28 @@ household on 2026-11-04:
   are reported once.
 
 Refund and cancellation mails are not read yet (LEDGER.md).
+
+---
+
+# 13c. Mail sources (whitelist)
+
+Until 2026-12-01 every mail with an attachment was routed by Claude and could open a conversation. Now the
+watcher reads only the senders the household switched on.
+
+- Table `advisor_mail_sources` (migration 0060): one row per `(sender, subject_key)`, status `pending`,
+  `enabled` or `ignored`, optional `account_id`, sample subject and filenames, the last 24 message ids.
+  `subject_key` (`gmail/sources.ts`) drops reply prefixes, amounts, month names, digits and punctuation,
+  so monthly mails of one kind share a row.
+- `processMessage` touches the source of every mail with attachments. `enabled`: ingest as before.
+  `ignored`: skip. `pending`: skip and announce once (Discord action message, link to Fontes); never a
+  conversation, never a Claude call. A person asking for one specific mail through a tool still gets it read.
+- Switching a source on (`POST /sources/:id {status:'enabled', account_id?}`) reads the stored message ids
+  right away (`GmailSync.readSource`). Its statements are then planned like any other.
+- First run (`seedSources`, once, state `mail_sources_seeded`): senders of statements already applied are
+  enabled with their account; senders of statements never applied are recorded as pending without a
+  Discord message.
+- Web: Contas → Fontes lists pending, enabled and ignored sources with an account picker; pending ones
+  also show as "Email novo" cards under "Precisa de você".
 
 ---
 
@@ -1075,6 +1104,49 @@ drawn.
   closed for background work (badge on the Gmail-sourced conversation: "waiting for a quiet window").
 - **Motion and style:** `DESIGN_GUIDELINES.md` throughout: Geist, dark first, `border-white/10`,
   `backdrop-blur` header, `active:scale-[0.99]`, 300 ms transitions on pane changes and row expansion.
+
+---
+
+# 20a. Account pages (2026-12-01)
+
+The chat alone did not work day to day. The household now works from one page per money account; the
+Agente view stays for plans and open questions. Decisions (interview 2026-12-01): a page per account,
+whitelisted mail sources (§13c), the agent proposes and the person approves in batch, Discord only to act
+(§12), works on phone and computer.
+
+- **Contas → Visão geral** (`app/src/components/accounts/AccountsOverview.tsx`): "Precisa de você" cards
+  (plan to review, statement waiting, reconciliation difference, balance check due, new mail sender), then
+  every top-level asset/liability account grouped as accounts and wallets / cards / investments / property,
+  with six month squares, the situation in words and the balance. Idle empty accounts fold under one line.
+  A row shows "Agente conferindo…" while a turn runs on that account.
+- **Account page** (`AccountDetail.tsx`, proposal "A — meses conferidos"): balance, 12 month cards
+  (green checked, amber needs you, blue statement arrived, grey none), each with a link to the Ledger
+  filtered to that account and calendar month (and a "← Voltar para a conta" back link). The picked month
+  shows its statements, reconciliation and "Revisar N itens", which opens `PlanReview` inside the page.
+  Side column: "Mandar extrato" (upload filed under this account, see below), "Perguntar sobre esta conta"
+  (a conversation with `account_id` and month; the first turn gets the account context), the account's
+  conversations and its sources. A blue banner shows while the agent works on the account; the page polls
+  every 4 s until it ends.
+- **Balance check** (`CheckCard`): type the bank app figure; equal → marked checked; different → the
+  difference and "Investigar com o agente".
+- **API** (`advisor/src/http/routes/accounts.ts`, `advisor/src/accounts/pages.ts`):
+  `GET /accounts/overview?months=6`, `GET /accounts/:id/page?months=12` (both include `working`, the busy
+  conversations tied to the account through `advisor_conversations.account_id` or their statements),
+  `GET /sources`, `POST /sources/:id`. Month status per account: review > diff > arrived > ok > none.
+- **Upload from the page:** `POST /uploads` takes `account_id`; the conversation is created with that
+  account ("Extrato · <conta>") and the statement is filed under it instead of being inferred
+  (`IngestInput.accountId`).
+- **Agente view:** conversations grouped as "Precisa de você", "Planos e perguntas" (no account) and
+  "Por conta" (one group per account, ↗ opens its page); "trabalhando…" while busy; the chat header names
+  the account with a link. `GET /conversations` returns `about_account_*` and `working`.
+  `POST /conversations/:id/dismiss` ("Deixar pra lá") sets the waiting statements to `ignored` and archives
+  the conversation.
+- **Dashboard:** the balance check-in panel is gone (checks live on the account pages). An account pill
+  next to the date presets filters the income and expense charts to transactions touching the picked
+  accounts (migration 0062 adds `transaction_id` to `dashboard_data`); balances stay global.
+- **Speed:** `account_balances` took 3–10 s (JIT compilation and `account_check_status` recomputed per
+  row). Migration 0061 materialises that CTE and turns JIT off for the database; the advisor pool also
+  sets `jit=off`.
 
 ---
 

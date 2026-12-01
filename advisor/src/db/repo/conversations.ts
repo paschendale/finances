@@ -4,13 +4,13 @@ import type { Conversation, ConversationChannel, Message, MessageRole, MessageSt
 
 export async function createConversation(
   q: Queryable,
-  input: { channel: ConversationChannel; title?: string; external_ref?: string | null; created_by?: string | null; model?: string | null },
+  input: { channel: ConversationChannel; title?: string; external_ref?: string | null; created_by?: string | null; model?: string | null; account_id?: string | null },
 ): Promise<Conversation> {
   return one<Conversation>(
     q,
-    `INSERT INTO advisor_conversations (channel, title, external_ref, created_by, model)
-     VALUES ($1, $2, $3, $4, $5) RETURNING *`,
-    [input.channel, input.title ?? 'Conversation', input.external_ref ?? null, input.created_by ?? null, input.model ?? null],
+    `INSERT INTO advisor_conversations (channel, title, external_ref, created_by, model, account_id)
+     VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+    [input.channel, input.title ?? 'Conversation', input.external_ref ?? null, input.created_by ?? null, input.model ?? null, input.account_id ?? null],
   );
 }
 
@@ -32,6 +32,11 @@ export interface ConversationListRow extends Conversation {
   statement_count: number;
   /** A Gmail statement is parsed here and its planning turn has not run yet */
   waiting_turn: boolean;
+  /** The account the conversation is about: its own, else the one account its statements belong to */
+  about_account_id: string | null;
+  about_account_name: string | null;
+  about_account_icon: string | null;
+  about_account_color: string | null;
 }
 
 export async function listConversations(q: Queryable, opts: { includeArchived?: boolean; limit?: number } = {}): Promise<ConversationListRow[]> {
@@ -46,8 +51,16 @@ export async function listConversations(q: Queryable, opts: { includeArchived?: 
               SELECT 1 FROM advisor_statements s WHERE s.conversation_id = c.id AND s.source = 'gmail' AND s.status IN ('parsed','failed')
                 AND NOT EXISTS (SELECT 1 FROM advisor_plans p WHERE p.status <> 'rejected' AND (p.statement_id = s.id OR s.id = ANY(COALESCE(p.statement_ids, '{}'::uuid[]))))
                 AND (c.channel = 'system' OR NOT EXISTS (SELECT 1 FROM advisor_messages m WHERE m.conversation_id = c.id AND m.role = 'user' AND m.created_at > s.created_at))
-            ) AS waiting_turn
+            ) AS waiting_turn,
+            ab.id AS about_account_id, ab.full_name AS about_account_name, ab.icon AS about_account_icon, ab.color AS about_account_color
      FROM advisor_conversations c
+     LEFT JOIN LATERAL (
+       SELECT COALESCE(c.account_id, (
+         SELECT CASE WHEN count(DISTINCT s.account_id) = 1 THEN (array_agg(s.account_id))[1] END
+         FROM advisor_statements s WHERE s.conversation_id = c.id AND s.account_id IS NOT NULL
+       )) AS id
+     ) ref ON true
+     LEFT JOIN account_names_hierarchical ab ON ab.id = ref.id
      WHERE ($1::bool OR c.status = 'active')
      ORDER BY c.last_activity_at DESC
      LIMIT $2`,

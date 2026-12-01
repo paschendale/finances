@@ -63,3 +63,28 @@ describe('parseMarkdown', () => {
     expect(p.spans).toEqual([{ kind: 'text', text: '**ab' }]);
   });
 });
+
+import { balanceMatches, mailSourceLabel, monthName, monthRange, parseMoney } from './advisor-api';
+
+describe('account page helpers', () => {
+  it('names and bounds months', () => {
+    expect(monthName('2026-12')).toBe('dez');
+    expect(monthName('2026-03', true)).toBe('março de 2026');
+    expect(monthRange('2026-02')).toEqual({ start: '2026-02-01', end: '2026-02-28' });
+    expect(monthRange('2024-02').end).toBe('2024-02-29');
+  });
+  it('reads money typed the Brazilian way', () => {
+    expect(parseMoney('11.052,07')).toBe(11052.07);
+    expect(parseMoney('R$ 4.086')).toBe(4086);
+    expect(parseMoney('657,2')).toBe(657.2);
+    expect(parseMoney('1234.5')).toBe(1234.5);
+    expect(parseMoney('abc')).toBeNull();
+  });
+  it('compares bank figures ignoring the sign', () => {
+    expect(balanceMatches(11010.77, -11010.77)).toBe(true);
+    expect(balanceMatches(11010.77, 11010.7)).toBe(false);
+  });
+  it('labels mail sources', () => {
+    expect(mailSourceLabel({ sender: 'a@xpi.com.br', subject_key: 'nota', label: null })).toBe('xpi.com.br · nota');
+  });
+});

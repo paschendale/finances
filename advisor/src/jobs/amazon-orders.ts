@@ -350,26 +350,12 @@ async function classify(ctx: AppContext, work: Plan[], categories: Array<{ id: s
   }
 }
 
-async function notify(ctx: AppContext, s: MatchSummary): Promise<void> {
-  if (s.enriched.length === 0 && s.unpaid.length === 0) return;
-  const cat = (c: string) => c.replace(/:/g, ' › ');
-  const lines = s.enriched.slice(0, 4).map((e) => `${e.description.replace(/^Amazon - /, '')} · ${fmtBRL(e.amount)} → ${e.categories.map(cat).join(' + ')}`);
-  if (s.enriched.length > 4) lines.push(`e mais ${s.enriched.length - 4}`);
-  for (const u of s.unpaid.slice(0, 3)) lines.push(`Sem cobrança achada: ${u.items[0]?.slice(0, 40) ?? u.order_ref} (${fmtBRL(u.missing)}, pedido de ${fmtDay(u.ordered_at.slice(0, 10))})`);
-  await ctx.notifier.notice({
-    key: `amazon:${new Date().toISOString().slice(0, 13)}`,
-    title: 'Compras na Amazon',
-    status: s.enriched.length ? `🛒 ${s.enriched.length} compra${s.enriched.length === 1 ? '' : 's'} nomeada${s.enriched.length === 1 ? '' : 's'} pelo e-mail do pedido` : '🛒 Pedidos sem cobrança',
-    lines: [...lines, 'Errado? Responda aqui.'],
-    details: [
-      ...s.enriched.map((e) => `${fmtDay(e.date)} · ${e.description} · ${fmtBRL(e.amount)} → ${e.categories.map(cat).join(' + ')}`),
-      ...s.unpaid.map((u) => `Pedido de ${fmtDay(u.ordered_at.slice(0, 10))} sem cobrança: ${u.items.join('; ')} (${fmtBRL(u.missing)})`),
-    ],
-    context:
-      `This thread reports Amazon purchases the system renamed and categorised from Amazon order mails: ${s.enriched.map((e) => `transaction ${e.transaction_id} "${e.description}" ${e.amount.toFixed(2)} BRL on ${e.date} → ${e.categories.join(' + ')}`).join('; ')}. ` +
-      (s.unpaid.length ? `Orders with no card charge found: ${s.unpaid.map((u) => `${u.order_ref} (${u.ordered_at.slice(0, 10)}, ${u.items.join('; ')}, ${u.missing.toFixed(2)} BRL)`).join('; ')}. ` : '') +
-      'If the person says a name or category is wrong, draft a plan with update items. Write in plain Portuguese.',
-  });
+/**
+ * Named purchases are not announced: Discord only hears when the household has to act, and the
+ * result shows in the ledger. Unpaid orders are logged.
+ */
+async function notify(_ctx: AppContext, s: MatchSummary): Promise<void> {
+  if (s.unpaid.length) log.info({ unpaid: s.unpaid.map((u) => u.order_ref) }, 'amazon orders without a charge');
 }
 
 /** One-off look back over the mailbox (run once per install; later mails arrive through the watcher). */

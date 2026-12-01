@@ -206,6 +206,7 @@ export interface DashboardEntry {
   account_name: string;
   account_type: string;
   account_id: string;
+  transaction_id: string;
 }
 
 export async function fetchDashboardData(startDate?: string, endDate?: string): Promise<DashboardEntry[]> {

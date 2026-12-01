@@ -30,6 +30,34 @@ export interface Notice {
   details?: string[];
   /** Hidden context for the assistant when the person replies */
   context?: string;
+  /** Page in the web app where this is handled */
+  link?: string | null;
+}
+
+/**
+ * Something the household has to do, said in one short message with a link to the page where it is
+ * done (account page, Sources). No thread and no conversation: the page is where it is resolved.
+ * The same key edits the earlier message instead of posting again.
+ */
+export interface ActionNotice {
+  key: string;
+  title: string;
+  /** One to three short lines */
+  lines: string[];
+  link?: string | null;
+}
+
+/** Deep link into the web app (WEB_APP_URL) with the given query parameters, or null when unset. */
+export function webAppLink(base: string | undefined | null, params: Record<string, string | null | undefined>): string | null {
+  if (!base) return null;
+  const u = new URL(base);
+  for (const [k, v] of Object.entries(params)) if (v) u.searchParams.set(k, v);
+  return u.toString();
+}
+
+/** Link to an account page, optionally on one month (YYYY-MM). */
+export function accountLink(base: string | undefined | null, accountId: string, month?: string | null): string | null {
+  return webAppLink(base, { view: 'accounts', account: accountId, month: month ?? null });
 }
 
 export interface NotifyTarget {
@@ -38,6 +66,7 @@ export interface NotifyTarget {
   planApplied(n: PlanNotification & { result: Record<string, unknown> }): Promise<void>;
   assistantReply(conversationId: string, text: string): Promise<void>;
   notice(n: Notice): Promise<void>;
+  action(a: ActionNotice): Promise<void>;
   alert(text: string): Promise<void>;
 }
 
@@ -62,6 +91,10 @@ export class Notifier {
 
   async notice(n: Notice): Promise<void> {
     await Promise.allSettled(this.targets.map((t) => t.notice(n)));
+  }
+
+  async action(a: ActionNotice): Promise<void> {
+    await Promise.allSettled(this.targets.map((t) => t.action(a)));
   }
 
   async alert(text: string): Promise<void> {

@@ -179,6 +179,11 @@ export class SessionManager {
     return this.deps.locks.isBusy(conversationId);
   }
 
+  /** Conversations the agent is working on right now. */
+  busyConversations(): string[] {
+    return this.deps.locks.busy();
+  }
+
   stop(conversationId: string): boolean {
     const ac = this.aborts.get(conversationId);
     if (!ac) return false;
