@@ -2,12 +2,12 @@ import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { fetchAccountsOverview, formatBRL, monthName, type AccountMonth, type AccountsOverview as Overview, type AttentionItem, type MoneyAccount } from '@/lib/advisor-api';
+import { fetchAccountsOverview, formatBRL, monthName, type AccountMonth, type AccountsOverview as Overview, type AttentionItem } from '@/lib/advisor-api';
 import { AccountIcon } from '../AccountIcon';
 import { AttentionCard, type AccountsNav } from './shared';
 import { MONTH_STYLE, displayBalance, shortDate } from '@/lib/accountPages';
 
-type Row = MoneyAccount & { months: AccountMonth[] };
+type Row = Overview['accounts'][number];
 
 const GROUPS: Array<{ key: string; label: string; match: (a: Row) => boolean }> = [
   { key: 'cards', label: 'Cartões', match: (a) => a.account_type === 'liability' && a.subtype !== 'loan' },
